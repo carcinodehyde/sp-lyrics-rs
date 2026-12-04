@@ -64,17 +64,17 @@ impl Index {
         let tw = words(title);
         let mut best: Option<(u32, &Entry)> = None;
         for e in &self.entries {
-            let score = if e.whole == swapped {
+            let base = if e.whole == swapped {
                 12
             } else if e.title.set.is_disjoint(&st.set) {
                 // Fallback: same artist, and the file's title is the first whole words of the player's
-                // title ("Song" for "Song, Pt. 2"). Needs a named artist and a few letters, so short
-                // titles don't grab everything.
+                // title ("Song" for "Song, Pt. 2", "Song Acoustic" for "Song (Acoustic Version)").
+                // Needs a named artist and a few letters, so short titles don't grab everything.
                 let prefix = e.title_words.len() < tw.len()
                     && e.title_words.iter().map(String::len).sum::<usize>() >= 4
                     && tw.starts_with(&e.title_words);
                 match &e.artist {
-                    Some(fa) if prefix && artists_match(fa, &sa) => 7,
+                    Some(fa) if prefix && artists_match(fa, &sa) => 10,
                     _ => 0,
                 }
             } else {
@@ -85,6 +85,11 @@ impl Index {
                     None => 3 + exact_title,
                 }
             };
+            // Tiebreak between versions of a song: "Shine (Acoustic Version)" matches both "shine" and
+            // "shine acoustic"; prefer the file whose title words all appear in the player's title,
+            // the more of them the better.
+            let specific = if e.title_words.iter().all(|w| tw.contains(w)) { e.title_words.len() } else { 0 };
+            let score = if base == 0 { 0 } else { base * 32 + specific.min(31) as u32 };
             if score > 0 && best.is_none_or(|(b, _)| score > b) {
                 best = Some((score, e));
             }
@@ -213,6 +218,18 @@ mod tests {
         assert_eq!(find(&i, "Band", "Hey Jude, Pt. 2"), Some("band - hey jude"));
         assert_eq!(find(&i, "Artist", "Lovesong"), None);
         assert_eq!(find(&i, "Someone Else", "Hey Jude, Pt. 2"), None);
+    }
+
+    #[test]
+    fn prefers_more_specific_version() {
+        for names in [["muse - shine", "muse - shine acoustic"], ["muse - shine acoustic", "muse - shine"]] {
+            let i = idx(&names);
+            for t in ["Shine Acoustic", "Shine - Acoustic", "Shine (Acoustic)", "Shine (Acoustic Version)", "Shine - Acoustic Version"] {
+                assert_eq!(find(&i, "Muse", t), Some("muse - shine acoustic"), "{t}");
+            }
+            assert_eq!(find(&i, "Muse", "Shine"), Some("muse - shine"));
+            assert_eq!(find(&i, "Muse", "Shine - Remastered"), Some("muse - shine"));
+        }
     }
 }
 
